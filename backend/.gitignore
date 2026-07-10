@@ -1,0 +1,23 @@
+# Chroma database
+chroma_db/
+backend/chroma_db/
+
+# Cloned repositories
+repos/
+backend/repos/
+
+# Environment files
+.env
+**/.env
+
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# VS Code
+.vscode/
