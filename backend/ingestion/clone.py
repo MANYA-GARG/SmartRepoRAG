@@ -8,6 +8,27 @@ else — we can't chunk or embed code we don't have on disk yet.
 import subprocess
 import os
 import hashlib
+import re
+
+
+def normalize_repo_url(repo_url: str) -> str:
+    """
+    People often copy a GitHub URL straight from their browser, which
+    can point at a specific folder or branch view, not the repo root --
+    e.g. ".../tree/main/some_subfolder/". git clone needs the actual
+    repository URL, not a page pointing INTO it. Rather than let that
+    fail with a confusing raw git error, we detect and fix this common
+    case automatically.
+    """
+    repo_url = repo_url.strip().rstrip("/")
+
+    # Matches "github.com/{owner}/{repo}" at the start, then throws away
+    # anything after it (like "/tree/main/subfolder").
+    match = re.match(r"(https://github\.com/[^/]+/[^/]+)", repo_url)
+    if match:
+        return match.group(1)
+
+    return repo_url
 
 
 def get_repo_id(repo_url: str) -> str:
@@ -33,6 +54,7 @@ def clone_repo(repo_url: str, base_dir: str = None) -> str:
     Returns:
         The local filesystem path where the repo now lives.
     """
+    repo_url = normalize_repo_url(repo_url)
     repo_id = get_repo_id(repo_url)
 
     # Same reasoning as store.py: build the default path from THIS FILE's

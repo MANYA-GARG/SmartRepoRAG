@@ -23,6 +23,52 @@ from embedder import embed_chunks
 from store import get_collection
 
 
+def get_summary_chunk(repo_id: str) -> dict | None:
+    """
+    Fetch the repo-level summary chunk directly, by metadata filter,
+    instead of relying on similarity search to happen to find it. This
+    is "query routing" -- for broad questions, we don't trust ranking
+    to surface the one chunk that actually answers them; we go get it
+    on purpose.
+    """
+    collection = get_collection(repo_id)
+    results = collection.get(where={"type": "summary"})
+
+    if not results["ids"]:
+        return None
+
+    return {
+        "text": results["documents"][0],
+        "file_path": results["metadatas"][0]["file_path"],
+        "name": results["metadatas"][0]["name"],
+        "type": "summary",
+        "start_line": 0,
+        "end_line": 0,
+        "similarity": 1.0,  # we fetched it directly and deliberately -- treat it as fully trusted
+    }
+
+
+# Two word groups instead of exact phrases. A question counts as
+# "broad" if it mentions the REPO/PROJECT as a whole AND uses SUMMARY-
+# style language -- in any order, any phrasing. This is more robust
+# than matching fixed phrases like "explain the repo": it also catches
+# "explain the summary of the repo", "can you summarize this project",
+# "what's this codebase about", etc., which fixed-phrase matching missed.
+REPO_WORDS = ["repo", "repository", "project", "codebase"]
+SUMMARY_WORDS = [
+    "overview", "architecture", "summary", "summarize", "summarise",
+    "workflow", "organized", "organised", "structure", "explain",
+    "describe", "walk me through", "what does", "purpose of",
+]
+
+
+def is_broad_question(question: str) -> bool:
+    q = question.lower()
+    mentions_repo = any(word in q for word in REPO_WORDS)
+    mentions_summary_intent = any(word in q for word in SUMMARY_WORDS)
+    return mentions_repo and mentions_summary_intent
+
+
 def search_chunks(question: str, repo_id: str, k: int = 5) -> list[dict]:
     """
     Embed the question, search the repo's collection for the k most

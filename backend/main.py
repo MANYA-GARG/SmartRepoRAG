@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from clone import clone_repo, get_repo_id
-from chunker import chunk_repo
+from chunker import chunk_repo, generate_summary_chunk
 from embedder import embed_chunks
 from store import store_chunks, get_collection, _client as chroma_client
 from retriever import search_chunks
@@ -104,7 +104,13 @@ def ingest(request: IngestRequest):
 
         chunks = chunk_repo(repo_path)
         if not chunks:
-            raise HTTPException(status_code=400, detail="No Python functions/classes found in this repo")
+            raise HTTPException(status_code=400, detail="No supported source files found in this repo")
+
+        # Add the one special repo-level summary chunk alongside all the
+        # normal function/class/block chunks -- this is what lets broad
+        # "explain the whole repo" questions get routed to something
+        # meaningful instead of failing to match any single function.
+        chunks.append(generate_summary_chunk(repo_path))
 
         chunks = embed_chunks(chunks)
         store_chunks(chunks, repo_id)
@@ -137,7 +143,7 @@ def query(request: QueryRequest):
 
     try:
         chunks = search_chunks(request.question, request.repo_id, k=request.k)
-        result = generate_answer(request.question, chunks)
+        result = generate_answer(request.question, chunks, repo_id=request.repo_id)
 
         return QueryResponse(
             answer=result["answer"],

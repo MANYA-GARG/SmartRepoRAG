@@ -34,7 +34,19 @@ _client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 # (see interview report Section 4). There's a real trade-off here:
 # too high = refuses to answer things it actually could; too low =
 # starts answering from weak, barely-related context.
-CONFIDENCE_THRESHOLD = -1.05
+# We set a similarity threshold: if even the BEST retrieved chunk scores
+# below this, we don't trust it enough to answer from. This is the direct
+# implementation of "what do you do when retrieval confidence is low"
+# from your interview report -- instead of letting the LLM guess from
+# weak context, we admit we don't know.
+#
+# IMPORTANT: this must stay a small POSITIVE number. Setting it very low
+# or negative (e.g. -1.5) doesn't "fix" low scores -- it disables this
+# check entirely, since real similarity scores rarely go that low. That
+# defeats the entire point: the system would then confidently answer
+# using whatever chunks it retrieved, even totally irrelevant ones,
+# which is exactly the hallucination risk this threshold exists to catch.
+CONFIDENCE_THRESHOLD = 0.05
 
 
 def build_prompt(question: str, chunks: list[dict]) -> str:
@@ -74,14 +86,35 @@ ANSWER:"""
     return prompt
 
 
-def generate_answer(question: str, chunks: list[dict]) -> dict:
+def generate_answer(question: str, chunks: list[dict], repo_id: str = None) -> dict:
     """
     The main entry point: given a question and its retrieved chunks,
     return a dict with the answer text and the sources used.
 
-    Returns a dict so the API layer (built next) can send back both the
-    answer AND the source citations together, in one structured response.
+    If repo_id is given and the question looks "broad" (see
+    is_broad_question in retriever.py), we fetch the repo-level summary
+    chunk directly and put it first -- this is what lets "explain the
+    whole repository" actually work, instead of failing to match any
+    single function chunk no matter how retrieval is tuned.
     """
+    if repo_id:
+        from retriever import is_broad_question, get_summary_chunk
+        if is_broad_question(question):
+            summary = get_summary_chunk(repo_id)
+            if summary:
+                # Put the summary first so it anchors the LLM's answer,
+                # but keep a couple of the normally-retrieved chunks too
+                # in case the question also wants specific detail.
+                #
+                # We filter out any "summary" type chunks from the
+                # normal results first -- otherwise, since the summary
+                # chunk is also stored as a regular chunk, it can show
+                # up TWICE: once here (deliberately, similarity forced
+                # to 1.0) and once from ordinary top-k search (with
+                # whatever real, usually much lower, similarity it
+                # happened to score).
+                other_chunks = [c for c in chunks if c.get("type") != "summary"]
+                chunks = [summary] + other_chunks[:3]
     if not chunks:
         return {
             "answer": "I couldn't find relevant code in this repository to answer that question confidently.",
